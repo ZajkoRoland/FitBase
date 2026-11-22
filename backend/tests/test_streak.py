@@ -217,6 +217,37 @@ class TestStreakLogic(unittest.TestCase):
         s2, best2 = StreakLogicSimulator.record_workout(self.stats, self.thursday, self.plan)
         self.assertEqual(s2, 4)
         self.assertEqual(best2, 4)
+    # Negatív tesztek
+
+    def test_11_tobb_mint_ket_het_kihagyas_streak_nullazas(self):
+        #14 napnál hosszabb inaktivitás esetén a sorozat azonnal nullázódik
+        StreakLogicSimulator.record_workout(self.stats, self.monday, self.plan)
+        kesobbi_datum = self.monday + timedelta(days=20)
+        active = StreakLogicSimulator.evaluate_active_streak(self.stats, kesobbi_datum, self.plan)
+        self.assertEqual(active, 0)
+        self.assertEqual(self.stats.streak, 0)
+
+    def test_12_ervenytelen_datum_formatum_nem_omlik_ossze(self):
+        #Ha az adatbázisban valamiért sérült dátumsztring szerepel
+        self.stats.streak = 5
+        self.stats.last_workout_date = "nem-egy-valos-datum"
+        active = StreakLogicSimulator.evaluate_active_streak(self.stats, self.monday, self.plan)
+        self.assertEqual(active, 0)
+        self.assertEqual(self.stats.streak, 0)
+
+    def test_13_hianyzo_last_workout_date_nullaz(self):
+        #Ha van ugyan streak szám, de nincs utolsó edzésdátum rögzítve
+        self.stats.streak = 3
+        self.stats.last_workout_date = None
+        active = StreakLogicSimulator.evaluate_active_streak(self.stats, self.monday, self.plan)
+        self.assertEqual(active, 0)
+
+    def test_14_negativ_kezdo_streak_kezeles(self):
+        #Hibás negatív kezdeti streak számláló esetén sem térhet vissza negatív számmal
+        self.stats.streak = -5
+        self.stats.last_workout_date = "2026-11-09"
+        active = StreakLogicSimulator.evaluate_active_streak(self.stats, self.monday, self.plan)
+        self.assertEqual(active, 0)
 
 
 if __name__ == "__main__":

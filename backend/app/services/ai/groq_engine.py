@@ -8,7 +8,12 @@ from groq import Groq
 
 from app.config import get_settings
 from app.schemas import CoachChatMessage, CoachChatResponse, PlanModification
-from app.services.ai.base import BaseAIEngine, extract_coach_json_data, is_json_leak
+from app.services.ai.base import (
+    BaseAIEngine,
+    extract_coach_json_data,
+    is_json_leak,
+    parse_structured_coach_json,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -16,11 +21,24 @@ logger = logging.getLogger(__name__)
 class GroqAIEngine(BaseAIEngine):
     # Groq LPU integráció nyílt forráskódú modellek (Qwen / Llama) gyors futtatásához
 
-    def __init__(self, api_key: str | None = None, model: str | None = None) -> None:
+    def __init__(
+        self,
+        api_key: str | None = None,
+        model: str | None = None,
+        fallback_models: list[str] | None = None,
+    ) -> None:
         settings = get_settings()
-        self.api_key = api_key or settings.groq_api_key
+        self.api_key = api_key if api_key is not None else settings.groq_api_key
         self.model = model or settings.groq_model
-        if not self.api_key:
+        cfg_fallbacks = getattr(settings, "groq_fallback_model_list", None)
+        if fallback_models is not None:
+            self.fallback_models = [m for m in fallback_models if isinstance(m, str) and m.strip()]
+        elif isinstance(cfg_fallbacks, list):
+            self.fallback_models = [m for m in cfg_fallbacks if isinstance(m, str) and m.strip()]
+        else:
+            self.fallback_models = ["qwen/qwen3.8-27b", "openai/gpt-oss-20b", "openai/gpt-oss-120b"]
+        self.is_configured = bool(self.api_key and self.api_key.strip())
+        if not self.is_configured:
             raise ValueError("GROQ_API_KEY is not configured in backend settings.")
 
         self.client = Groq(api_key=self.api_key)
@@ -41,7 +59,6 @@ class GroqAIEngine(BaseAIEngine):
 
             # A mobil kliens az előzményekkel együtt küldi az aktuális üzenetet is.
             # Levágjuk a duplikált záró elemet, hogy a modell ne lássa kétszer ugyanazt a kérést,
-            # És az előzményablak a valós korábbi beszélgetést tartalmazza.
             prior = list(history)
             if prior and prior[-1].role == "user" and (prior[-1].content or "").strip() == message.strip():
                 prior = prior[:-1]
@@ -60,16 +77,11 @@ class GroqAIEngine(BaseAIEngine):
                 messages.append({"role": item.role, "content": content})
 
             messages.append({"role": "user", "content": message})
-            candidate_models = [self.model, "qwen/qwen3.8-27b", "openai/gpt-oss-20b", "openai/gpt-oss-120b"]
+            candidate_models = [self.model, *self.fallback_models]
             models_to_try: list[str] = []
             for m in candidate_models:
                 if m and m not in models_to_try:
                     models_to_try.append(m)
-
-            #Qwen modell legyen az első jelölt
-            if "qwen/qwen3.8-27b" in models_to_try:
-                models_to_try.remove("qwen/qwen3.8-27b")
-                models_to_try.insert(0, "qwen/qwen3.8-27b")
 
             data: dict[str, Any] = {}
             last_err = None
@@ -79,13 +91,14 @@ class GroqAIEngine(BaseAIEngine):
                     completion = self.client.chat.completions.create(
                         model=chosen_model,
                         messages=messages,
+                        response_format={"type": "json_object"},
                         temperature=0.2,
                         max_tokens=3500,
                     )
                     if completion and completion.choices:
                         raw_content = completion.choices[0].message.content or ""
                         if raw_content.strip():
-                            data = extract_coach_json_data(raw_content, language, message)
+                            data = parse_structured_coach_json(raw_content, language, message)
                             if data.get("reply_text"):
                                 break
                 except groq.BadRequestError as bad_req:

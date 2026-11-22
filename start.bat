@@ -76,5 +76,5 @@ echo [TIPP] Ha elindult a Metro:
 echo   - Nyomj 'a' betut az Android emulator megnyitasahoz
 echo   - Nyomj 'r' betut a kod azonnali ujratoltesehez (Reload)
 echo.
-call npx expo start -c
+call npx expo start --dev-client -c
 pause

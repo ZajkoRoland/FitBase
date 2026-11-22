@@ -1,24 +1,12 @@
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
-
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
-from app.db import engine
-from app.db_schema_guard import ensure_per_account_schema
 from app.errors import register_error_handlers
 from app.routers import achievements, analytics, auth, coach, exercises, plan, profile, settings
 from app.services.media import MEDIA_MOUNT, CachedStaticFiles
 
-
-@asynccontextmanager
-async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-    ensure_per_account_schema(engine)
-    yield
-
-
-app = FastAPI(title="FitBase API", version="0.2.0", lifespan=lifespan)
+app = FastAPI(title="FitBase API", version="0.2.0")
 
 origins = get_settings().cors_origin_list
 if origins:

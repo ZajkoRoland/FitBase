@@ -53,7 +53,13 @@ interface PlanContextType {
   toggleExerciseCompletion: (exerciseId: string) => Promise<void>;
   isTodayWorkoutCompleted: boolean;
   isTodayWorkoutFinalized: boolean;
-  finalizeTodayWorkout: () => Promise<{ success: boolean; calories: number; checkedCount: number }>;
+  finalizeTodayWorkout: () => Promise<{
+    success: boolean;
+    calories: number;
+    checkedCount: number;
+    syncedWithServer?: boolean;
+    error?: string;
+  }>;
   todayIndex: number;
   selectedHomeDayIndex: number;
   setSelectedHomeDayIndex: (index: number) => void;
@@ -101,7 +107,7 @@ export const PlanProvider = ({ children }: { children: React.ReactNode }) => {
         }
       }
       setHistoricalSessions(sessionMap);
-      await AsyncStorage.setItem(`@fitbase_sessions_${userId}`, JSON.stringify(sessionMap)).catch(() => {});
+      await AsyncStorage.setItem(`@fitbase_sessions_${userId}`, JSON.stringify(sessionMap)).catch(() => { });
     } catch (e) {
       console.warn("Failed to refresh historical sessions:", e);
     }
@@ -117,10 +123,10 @@ export const PlanProvider = ({ children }: { children: React.ReactNode }) => {
         if (raw) {
           try {
             setHistoricalSessions(JSON.parse(raw));
-          } catch {}
+          } catch { }
         }
       })
-      .catch(() => {});
+      .catch(() => { });
     refreshHistoricalSessions();
   }, [userId, refreshHistoricalSessions]);
 
@@ -224,10 +230,14 @@ export const PlanProvider = ({ children }: { children: React.ReactNode }) => {
         return updated;
       });
 
-      NotificationService.getInstance().updateWeekPlan(normalized).catch(() => {});
+      NotificationService.getInstance().updateWeekPlan(normalized).catch(() => { });
 
       const newTarget = PlanService.computeWeeklyTarget(normalized);
       const shouldPersist = options?.persistToDb ?? true;
+
+      if (userId) {
+        AsyncStorage.setItem(`@fitbase_week_plan_${userId}`, JSON.stringify(normalized)).catch(() => { });
+      }
 
       if (shouldPersist && userId) {
         try {
@@ -274,13 +284,19 @@ export const PlanProvider = ({ children }: { children: React.ReactNode }) => {
           exercise_ids: updated,
           finalized: false,
         },
-      }).catch(() => {});
+      }).catch(() => { });
 
       return updated;
     });
   }, [isTodayWorkoutFinalized, userId, updateProfile]);
 
-  const finalizeTodayWorkout = useCallback(async (): Promise<{ success: boolean; calories: number; checkedCount: number }> => {
+  const finalizeTodayWorkout = useCallback(async (): Promise<{
+    success: boolean;
+    calories: number;
+    checkedCount: number;
+    syncedWithServer?: boolean;
+    error?: string;
+  }> => {
     if (isTodayWorkoutFinalized || !userId) {
       return { success: false, calories: 0, checkedCount: 0 };
     }
@@ -305,9 +321,6 @@ export const PlanProvider = ({ children }: { children: React.ReactNode }) => {
       completedExerciseIds
     );
     const workoutTitle = todayDay?.workoutTitle || 'Scheduled Workout';
-
-    setIsTodayWorkoutFinalized(true);
-    await AsyncStorage.setItem(`@fitbase_workout_finalized_${userId}_${todayKey}`, 'true');
 
     // Részletes edzésadatok összeállítása (szériák, ismétlések, súlyok)
     const exerciseDetails = todayExercises
@@ -334,8 +347,41 @@ export const PlanProvider = ({ children }: { children: React.ReactNode }) => {
         };
       });
 
-    // Befejezett edzés, elégetett kalóriák és jelvények mentése az adatbázisba
-    await recordWorkoutCompleted(caloriesBurned, durationMinutes, checkedCount, workoutTitle, exerciseDetails, todayKey);
+    // Befejezett edzés, elégetett kalóriák és jelvények mentése az adatbázisba (vagy offline sorba állítás)
+    let recordResult;
+    try {
+      recordResult = await recordWorkoutCompleted(
+        caloriesBurned,
+        durationMinutes,
+        checkedCount,
+        workoutTitle,
+        exerciseDetails,
+        todayKey
+      );
+    } catch (err: any) {
+      console.error('Kritikus hiba az edzés rögzítésekor:', err);
+      return {
+        success: false,
+        calories: 0,
+        checkedCount: 0,
+        syncedWithServer: false,
+        error: err?.message || 'Nem sikerült az edzés mentése',
+      };
+    }
+
+    if (!recordResult || !recordResult.success) {
+      return {
+        success: false,
+        calories: 0,
+        checkedCount: 0,
+        syncedWithServer: false,
+        error: recordResult?.error || 'Edzés mentése meghiúsult',
+      };
+    }
+
+    // Csak sikeres mentés (szerver VAGY offline sorba állítás) után zároljuk az edzésnapot
+    setIsTodayWorkoutFinalized(true);
+    await AsyncStorage.setItem(`@fitbase_workout_finalized_${userId}_${todayKey}`, 'true');
     analyticsService.clearCache();
 
     setHistoricalSessions((prev) => ({
@@ -354,8 +400,21 @@ export const PlanProvider = ({ children }: { children: React.ReactNode }) => {
     }));
     refreshHistoricalSessions();
 
-    return { success: true, calories: caloriesBurned, checkedCount };
-  }, [isTodayWorkoutFinalized, userId, todayIndex, profile?.weight, completedExerciseIds, recordWorkoutCompleted, refreshHistoricalSessions]);
+    return {
+      success: true,
+      calories: caloriesBurned,
+      checkedCount,
+      syncedWithServer: recordResult.syncedWithServer,
+    };
+  }, [
+    isTodayWorkoutFinalized,
+    userId,
+    todayIndex,
+    profile?.weight,
+    completedExerciseIds,
+    recordWorkoutCompleted,
+    refreshHistoricalSessions,
+  ]);
 
   const targetDayIndexForAdd = activeDayIndex;
   const setTargetDayIndexForAdd = useCallback((index: number) => {
@@ -444,10 +503,27 @@ export const PlanProvider = ({ children }: { children: React.ReactNode }) => {
         });
       }
     } catch (error) {
-      console.warn('Error fetching plan, falling back to PlanService default:', error);
-      const fallbackPlan = PlanService.createEmptyWeekPlan();
-      weekPlanRef.current = fallbackPlan;
-      setWeekPlan(fallbackPlan);
+      console.warn('Error fetching plan, checking offline cached plan:', error);
+      let loadedCached = false;
+      if (userId) {
+        try {
+          const cachedPlanRaw = await AsyncStorage.getItem(`@fitbase_week_plan_${userId}`);
+          if (cachedPlanRaw) {
+            const parsed = JSON.parse(cachedPlanRaw);
+            if (Array.isArray(parsed) && parsed.length === 7) {
+              const normalizedCached = PlanService.normalizeWeekPlan(parsed);
+              weekPlanRef.current = normalizedCached;
+              setWeekPlan(normalizedCached);
+              loadedCached = true;
+            }
+          }
+        } catch { }
+      }
+      if (!loadedCached) {
+        const fallbackPlan = PlanService.createEmptyWeekPlan();
+        weekPlanRef.current = fallbackPlan;
+        setWeekPlan(fallbackPlan);
+      }
     } finally {
       setLoading(false);
     }
@@ -536,7 +612,7 @@ export const PlanProvider = ({ children }: { children: React.ReactNode }) => {
         weeksCount,
         persistToDb: true,
       }),
-      updateSettings({ plan_structure: category.id }).catch(() => {}),
+      updateSettings({ plan_structure: category.id }).catch(() => { }),
     ]);
   }, [commitAndSyncWeekPlan, updateSettings]);
 
@@ -634,69 +710,25 @@ export const PlanProvider = ({ children }: { children: React.ReactNode }) => {
 
   const contextValue = useMemo<PlanContextType>(
     () => ({
-      weekPlan,
-      plannedWorkoutDays,
-      loading,
-      refreshPlan,
-      activeDayIndex,
-      setActiveDayIndex,
-      targetDayIndexForAdd,
-      setTargetDayIndexForAdd,
-      removeExerciseFromDay,
-      setDayAsRest,
-      setDayAsWorkout,
-      clearWeekPlan,
-      resetPlanToDefault,
-      applyPlanStructure,
-      addExerciseToDay,
-      updateExerciseInDay,
-      duplicateNotice,
-      clearDuplicateNotice,
-      planStructure,
-      currentWeekIndex,
-      setCurrentWeekIndex: handleSelectWeekIndex,
-      totalWeeks,
-      completedExerciseIds,
-      toggleExerciseCompletion,
-      isTodayWorkoutCompleted,
-      isTodayWorkoutFinalized,
-      finalizeTodayWorkout,
-      todayIndex,
-      selectedHomeDayIndex,
-      setSelectedHomeDayIndex,
-      historicalSessions,
-      refreshHistoricalSessions,
+      weekPlan, plannedWorkoutDays, loading, refreshPlan,
+      activeDayIndex, setActiveDayIndex, targetDayIndexForAdd, setTargetDayIndexForAdd,
+      removeExerciseFromDay, setDayAsRest, setDayAsWorkout, clearWeekPlan,
+      resetPlanToDefault, applyPlanStructure, addExerciseToDay, updateExerciseInDay,
+      duplicateNotice, clearDuplicateNotice, planStructure,
+      currentWeekIndex, setCurrentWeekIndex: handleSelectWeekIndex, totalWeeks,
+      completedExerciseIds, toggleExerciseCompletion, isTodayWorkoutCompleted,
+      isTodayWorkoutFinalized, finalizeTodayWorkout, todayIndex, selectedHomeDayIndex,
+      setSelectedHomeDayIndex, historicalSessions, refreshHistoricalSessions,
     }),
     [
-      weekPlan,
-      plannedWorkoutDays,
-      loading,
-      refreshPlan,
-      activeDayIndex,
-      targetDayIndexForAdd,
-      setTargetDayIndexForAdd,
-      removeExerciseFromDay,
-      setDayAsRest,
-      setDayAsWorkout,
-      clearWeekPlan,
-      resetPlanToDefault,
-      applyPlanStructure,
-      addExerciseToDay,
-      updateExerciseInDay,
-      duplicateNotice,
-      clearDuplicateNotice,
-      planStructure,
-      currentWeekIndex,
-      handleSelectWeekIndex,
-      totalWeeks,
-      completedExerciseIds,
-      toggleExerciseCompletion,
-      isTodayWorkoutCompleted,
-      isTodayWorkoutFinalized,
-      finalizeTodayWorkout,
-      todayIndex,
-      selectedHomeDayIndex,
-      historicalSessions,
+      weekPlan, plannedWorkoutDays, loading, refreshPlan,
+      activeDayIndex, targetDayIndexForAdd, setTargetDayIndexForAdd, removeExerciseFromDay,
+      setDayAsRest, setDayAsWorkout, clearWeekPlan, resetPlanToDefault,
+      applyPlanStructure, addExerciseToDay, updateExerciseInDay,
+      duplicateNotice, clearDuplicateNotice, planStructure,
+      currentWeekIndex, handleSelectWeekIndex, totalWeeks, completedExerciseIds,
+      toggleExerciseCompletion, isTodayWorkoutCompleted, isTodayWorkoutFinalized,
+      finalizeTodayWorkout, todayIndex, selectedHomeDayIndex, historicalSessions,
       refreshHistoricalSessions,
     ]
   );

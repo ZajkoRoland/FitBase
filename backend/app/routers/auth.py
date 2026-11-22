@@ -1,7 +1,7 @@
 import re
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Query, Response, status
+from fastapi import APIRouter, Query, Request, Response, status
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -13,41 +13,45 @@ from app.config import get_settings
 from app.deps import CurrentUser, DbSession
 from app.errors import AppError
 from app.models import (
-PasswordResetCode,
+    PasswordResetCode,
     Profile,
-RefreshToken,
+    RefreshToken,
     User,
-UserAchievement,
+    UserAchievement,
     UserSettings,
-UserStats,
+    UserStats,
     WeeklyPlanDay,
-WorkoutSession,
+    WorkoutSession,
 )
 from app.schemas import (
     ChangePasswordRequest,
-ForgotPasswordRequest,
+    ForgotPasswordRequest,
     ForgotPasswordResponse,
-GoogleAuthRequest,
+    GoogleAuthRequest,
     LoginRequest,
-RefreshRequest,
+    RefreshRequest,
     RegisterRequest,
-ResetPasswordRequest,
+    ResetPasswordRequest,
     TokenResponse,
-UserOut,
+    UserOut,
     UsernameAvailability,
 )
 from app.security import (
-burn_password_check,
+    MAX_RESET_CODE_ATTEMPTS,
+    auth_rate_limiter,
+    burn_password_check,
     create_access_token,
-generate_refresh_token,
+    extract_client_ip,
+    generate_refresh_token,
     generate_reset_code,
-hash_password,
+    hash_password,
     hash_refresh_token,
-hash_reset_code,
+    hash_reset_code,
     password_needs_rehash,
-refresh_token_expiry,
+    refresh_token_expiry,
     reset_code_expiry,
-verify_password,
+    verify_password,
+    verify_reset_code_hash,
 )
 from app.services.achievement_service import AchievementDomainService
 from app.services.email_service import EmailService
@@ -95,7 +99,13 @@ def username_available(
 
 
 @router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
-def register(body: RegisterRequest, db: DbSession) -> TokenResponse:
+def register(
+    body: RegisterRequest,
+    db: DbSession,
+    request: Request = None,  
+) -> TokenResponse:
+    client_ip = extract_client_ip(request)
+    auth_rate_limiter.check_rate_limit("register_ip", client_ip, max_requests=10)
     email = body.email.lower()
 
     if db.scalar(select(User.id).where(func.lower(User.email) == email)) is not None:
@@ -126,16 +136,28 @@ def register(body: RegisterRequest, db: DbSession) -> TokenResponse:
 
 
 @router.post("/login", response_model=TokenResponse)
-def login(body: LoginRequest, db: DbSession) -> TokenResponse:
-    user = db.scalar(select(User).where(func.lower(User.email) == body.email.lower()))
+def login(
+    body: LoginRequest,
+    db: DbSession,
+    request: Request = None,  
+) -> TokenResponse:
+    email = body.email.lower().strip()
+    client_ip = extract_client_ip(request)
+    auth_rate_limiter.check_login_allowed(email, client_ip)
+
+    user = db.scalar(select(User).where(func.lower(User.email) == email))
 
     if user is None:
         burn_password_check(body.password)
+        auth_rate_limiter.record_failed_login(email, client_ip)
         raise AppError(status.HTTP_401_UNAUTHORIZED, "invalid_credentials", "Incorrect email or password.")
     if not verify_password(body.password, user.password_hash):
+        auth_rate_limiter.record_failed_login(email, client_ip)
         raise AppError(status.HTTP_401_UNAUTHORIZED, "invalid_credentials", "Incorrect email or password.")
     if not user.is_active:
         raise AppError(status.HTTP_403_FORBIDDEN, "user_banned", "This account has been suspended.")
+
+    auth_rate_limiter.clear_failed_logins(email)
 
     # Korábbi bcrypt jelszóhashek frissítése argon2 algoritmusra a sikeres bejelentkezéskor
     if password_needs_rehash(user.password_hash):
@@ -166,6 +188,15 @@ def login_with_google(body: GoogleAuthRequest, db: DbSession) -> TokenResponse:
     email = id_info.get("email")
     if not email:
         raise AppError(status.HTTP_400_BAD_REQUEST, "email_missing", "Google account did not provide an email.")
+
+    # Csak igazolt (email_verified=True) Google e-mail-címmel engedjük a belépést vagy fiókösszekapcsolást
+    email_verified = id_info.get("email_verified")
+    if email_verified is not True and str(email_verified).lower() != "true":
+        raise AppError(
+            status.HTTP_401_UNAUTHORIZED,
+            "email_not_verified",
+            "Google account email address is not verified.",
+        )
 
     user = db.scalar(select(User).where(func.lower(User.email) == email.lower()))
     if not user:
@@ -257,8 +288,16 @@ def me(user: CurrentUser) -> User:
 
 
 @router.post("/forgot-password", response_model=ForgotPasswordResponse)
-def forgot_password(body: ForgotPasswordRequest, db: DbSession) -> ForgotPasswordResponse:
+def forgot_password(
+    body: ForgotPasswordRequest,
+    db: DbSession,
+    request: Request = None,  
+) -> ForgotPasswordResponse:
     email = body.email.lower().strip()
+    client_ip = extract_client_ip(request)
+    auth_rate_limiter.check_rate_limit("forgot_email", email, max_requests=5)
+    auth_rate_limiter.check_rate_limit("forgot_ip", client_ip, max_requests=15)
+
     user = db.scalar(select(User).where(func.lower(User.email) == email))
 
     generic_msg = "If an account exists with this email, a 6-digit verification code has been sent."
@@ -266,7 +305,7 @@ def forgot_password(body: ForgotPasswordRequest, db: DbSession) -> ForgotPasswor
     if user is None or not user.is_active:
         return ForgotPasswordResponse(message=generic_msg)
 
-    #Még le nem járt visszaállító kódok érvénytelenítése
+    # Még le nem járt visszaállító kódok érvénytelenítése
     db.execute(
         update(PasswordResetCode)
         .where(PasswordResetCode.user_id == user.id, PasswordResetCode.used_at.is_(None))
@@ -278,6 +317,7 @@ def forgot_password(body: ForgotPasswordRequest, db: DbSession) -> ForgotPasswor
         user_id=user.id,
         email=email,
         code_hash=hash_reset_code(code),
+        failed_attempts=0,
         expires_at=reset_code_expiry(),
     )
     db.add(reset_entry)
@@ -290,8 +330,16 @@ def forgot_password(body: ForgotPasswordRequest, db: DbSession) -> ForgotPasswor
 
 
 @router.post("/reset-password", status_code=status.HTTP_204_NO_CONTENT)
-def reset_password(body: ResetPasswordRequest, db: DbSession) -> Response:
+def reset_password(
+    body: ResetPasswordRequest,
+    db: DbSession,
+    request: Request = None,
+) -> Response:
     email = body.email.lower().strip()
+    client_ip = extract_client_ip(request)
+    auth_rate_limiter.check_rate_limit("reset_email", email, max_requests=10)
+    auth_rate_limiter.check_rate_limit("reset_ip", client_ip, max_requests=20)
+
     user = db.scalar(select(User).where(func.lower(User.email) == email))
 
     if user is None or not user.is_active:
@@ -302,7 +350,6 @@ def reset_password(body: ResetPasswordRequest, db: DbSession) -> Response:
         select(PasswordResetCode)
         .where(
             PasswordResetCode.user_id == user.id,
-            PasswordResetCode.code_hash == hash_reset_code(body.code),
             PasswordResetCode.used_at.is_(None),
             PasswordResetCode.expires_at > now,
         )
@@ -312,13 +359,26 @@ def reset_password(body: ResetPasswordRequest, db: DbSession) -> Response:
     if reset_code is None:
         raise AppError(status.HTTP_400_BAD_REQUEST, "invalid_reset_code", "Invalid or expired verification code.")
 
+    current_attempts = reset_code.failed_attempts or 0
+    if current_attempts >= MAX_RESET_CODE_ATTEMPTS:
+        reset_code.used_at = now
+        db.commit()
+        raise AppError(status.HTTP_400_BAD_REQUEST, "invalid_reset_code", "Invalid or expired verification code.")
+
+    if not verify_reset_code_hash(body.code, reset_code.code_hash):
+        reset_code.failed_attempts = current_attempts + 1
+        if reset_code.failed_attempts >= MAX_RESET_CODE_ATTEMPTS:
+            reset_code.used_at = now
+        db.commit()
+        raise AppError(status.HTTP_400_BAD_REQUEST, "invalid_reset_code", "Invalid or expired verification code.")
+
     # A kód megjelölése felhasználtként
     reset_code.used_at = now
 
     # Felhasználó új jelszavának frissítése
     user.password_hash = hash_password(body.new_password)
 
-    # Biztonsági okból korábbi munkamenetek (refresh tokenekek) érvénytelenítése 
+    # Biztonsági okból korábbi munkamenetek (refresh tokenek) érvénytelenítése
     db.execute(
         update(RefreshToken)
         .where(RefreshToken.user_id == user.id, RefreshToken.revoked_at.is_(None))
@@ -326,6 +386,7 @@ def reset_password(body: ResetPasswordRequest, db: DbSession) -> Response:
     )
 
     db.commit()
+    auth_rate_limiter.clear_failed_logins(email)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

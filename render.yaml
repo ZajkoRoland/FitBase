@@ -4,7 +4,8 @@ services:
     runtime: python
     rootDir: backend
     buildCommand: pip install -r requirements.txt
-    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    preDeployCommand: alembic upgrade head
+    startCommand: alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health
     autoDeploy: true
     envVars:
@@ -21,7 +22,7 @@ services:
       - key: GEMINI_MODEL
         value: gemini-2.0-flash
       - key: CORS_ORIGINS
-        value: "*"
+        value: "http://localhost:8081,http://127.0.0.1:8081,https://fitbase-backend.onrender.com"
       - key: BREVO_API_KEY
         sync: false
       - key: EMAIL_FROM

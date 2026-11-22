@@ -59,8 +59,8 @@ The schema is owned by the revisions in `migrations/versions/`. The connection s
 is read from `DATABASE_URL` in `backend/.env`.
 
 ```powershell
-.\.venv\Scripts\alembic.exe upgrade head                 # apply everything
-.\.venv\Scripts\alembic.exe current                      # which revision is the DB on
-.\.venv\Scripts\alembic.exe revision -m "what changed"   # new empty revision
+.\.venv\Scripts\alembic.exe upgrade head                 
+.\.venv\Scripts\alembic.exe current                      
+.\.venv\Scripts\alembic.exe revision -m "what changed"   
 ```
 

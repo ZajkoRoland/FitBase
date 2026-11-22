@@ -6,17 +6,35 @@ import httpx
 
 from app.config import get_settings
 from app.schemas import CoachChatMessage, CoachChatResponse, PlanModification
-from app.services.ai.base import BaseAIEngine, extract_coach_json_data, is_json_leak
+from app.services.ai.base import (
+    COACH_RESPONSE_JSON_SCHEMA,
+    BaseAIEngine,
+    extract_coach_json_data,
+    is_json_leak,
+    parse_structured_coach_json,
+)
 
 logger = logging.getLogger(__name__)
 
 
 class GeminiAIEngine(BaseAIEngine):
 
-    def __init__(self, api_key: str | None = None, model: str | None = None) -> None:
+    def __init__(
+        self,
+        api_key: str | None = None,
+        model: str | None = None,
+        fallback_models: list[str] | None = None,
+    ) -> None:
         settings = get_settings()
-        self.api_key = api_key or settings.gemini_api_key
+        self.api_key = api_key if api_key is not None else settings.gemini_api_key
         self.model = model or settings.gemini_model or "gemini-2.0-flash"
+        cfg_fallbacks = getattr(settings, "gemini_fallback_model_list", None)
+        if fallback_models is not None:
+            self.fallback_models = [m for m in fallback_models if isinstance(m, str) and m.strip()]
+        elif isinstance(cfg_fallbacks, list):
+            self.fallback_models = [m for m in cfg_fallbacks if isinstance(m, str) and m.strip()]
+        else:
+            self.fallback_models = ["gemini-2.0-flash", "gemini-2.0-flash-lite"]
         self.is_configured = bool(self.api_key and self.api_key.strip())
 
     def generate_coach_reply(
@@ -64,7 +82,7 @@ class GeminiAIEngine(BaseAIEngine):
         else:
             contents.append({"role": "user", "parts": [{"text": message}]})
 
-        candidate_models = [self.model, "gemini-2.0-flash", "gemini-1.5-flash", "gemini-1.5-flash-8b"]
+        candidate_models = [self.model, *self.fallback_models]
         models_to_try: list[str] = []
         for m in candidate_models:
             if m and m not in models_to_try:
@@ -80,6 +98,7 @@ class GeminiAIEngine(BaseAIEngine):
                 "contents": contents,
                 "generationConfig": {
                     "responseMimeType": "application/json",
+                    "responseSchema": COACH_RESPONSE_JSON_SCHEMA,
                     "temperature": 0.2,
                     "maxOutputTokens": 4000,
                 },
@@ -97,7 +116,7 @@ class GeminiAIEngine(BaseAIEngine):
                         parts = content_obj.get("parts") or []
                         if parts:
                             raw_text = parts[0].get("text", "")
-                            data = extract_coach_json_data(raw_text, language, message)
+                            data = parse_structured_coach_json(raw_text, language, message)
                             if data.get("reply_text"):
                                 break
                 else:

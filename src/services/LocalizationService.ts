@@ -279,13 +279,13 @@ export class LocalizationService {
     }
     const clean = dayOrIndex.trim().toLowerCase();
     const map: Record<string, number> = {
-      mon: 0, monday: 0, hét: 0, hétfő: 0, hetfo: 0,
-      tue: 1, tuesday: 1, ked: 1, kedd: 1,
-      wed: 2, wednesday: 2, sze: 2, szerda: 2,
-      thu: 3, thursday: 3, csü: 3, csütörtök: 3, csutortok: 3,
-      fri: 4, friday: 4, pén: 4, péntek: 4, pentek: 4,
-      sat: 5, saturday: 5, szo: 5, szombat: 5,
-      sun: 6, sunday: 6, vas: 6, vasárnap: 6, vasarnap: 6,
+      mon: 0, monday: 0, hét: 0, hétfő: 0, hetfo: 0, hétfői: 0, hetfoi: 0,
+      tue: 1, tuesday: 1, ke: 1, ked: 1, kedd: 1, keddi: 1,
+      wed: 2, wednesday: 2, sze: 2, szerda: 2, szerdai: 2,
+      thu: 3, thursday: 3, csü: 3, csütörtök: 3, csutortok: 3, csütörtöki: 3, csutortoki: 3,
+      fri: 4, friday: 4, pén: 4, péntek: 4, pentek: 4, pénteki: 4, penteki: 4,
+      sat: 5, saturday: 5, szo: 5, szombat: 5, szombati: 5,
+      sun: 6, sunday: 6, vas: 6, vasárnap: 6, vasarnap: 6, vasárnapi: 6, vasarnapi: 6,
     };
     return map[clean] ?? 0;
   }

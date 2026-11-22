@@ -19,3 +19,15 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+-------------------------------------------------------------------------------
+THIRD-PARTY ASSETS AND DATA NOTICE (RepDB Exercise Dataset & Illustrations)
+-------------------------------------------------------------------------------
+The MIT License above applies exclusively to the original FitBase source code
+and documentation authored by Zajkó Roland.
+
+The exercise catalog descriptions and illustration images located in the
+`backend/images/` directory are sourced from the RepDB Free Dataset
+(https://repdb.co) for educational/thesis demonstration purposes. Those assets
+remain the intellectual property of RepDB and are governed by RepDB's own terms
+of use and license conditions, not by the MIT License.

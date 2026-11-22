@@ -173,8 +173,7 @@ export default function LibraryScreen() {
     []
   );
 
-  const dayForms = i18n.getDayForms(weekPlan[targetDayIndexForAdd]?.day || targetDayIndexForAdd);
-  const targetDayLabel = isHungarian ? dayForms.adjectival : dayForms.full;
+  const targetDayKey = weekPlan[targetDayIndexForAdd]?.day ?? String(targetDayIndexForAdd);
 
   return (
     <View key={language} style={styles.root}>
@@ -266,7 +265,7 @@ export default function LibraryScreen() {
         exerciseSummary={selectedExercise}
         onClose={() => setSelectedExercise(null)}
         onAddToWorkout={handleAddToWorkout}
-        targetDayName={targetDayLabel}
+        targetDayName={targetDayKey}
       />
 
       {/* Szűrő alsó panel modál */}

@@ -2,33 +2,37 @@
 
 > **Szakdolgozat**  
 > Készítette: **Zajkó Roland**  
-> Technológia: **React Native (Expo)** + **Python FastAPI (Render.com)** + **PostgreSQL (Supabase)** + **Groq AI (Llama 3)**
+> Technológia: **React Native (Expo)** + **Python FastAPI (Render.com)** + **PostgreSQL (Supabase)** + **Google Gemini 2.0 Flash & Groq LPU (Qwen 3.8 / GPT-OSS)**
 
-### 1. Opció: Fejlesztői szerver indítása (Expo Metro)
+### 1. Opció:Mobilalkalmazás azonnali kipróbálása (Kész Natív APK – Ajánlott)
 
-Kattintson duplán a projekt gyökerében található **`start.bat`** fájlra (vagy írja ki a parancssorban az `npm install && npx expo start --dev-client` parancsot)!
+Az alkalmazás natív modulokat használ (pl. natív Google-bejelentkezés: `@react-native-google-signin/google-signin`), amelyek az általános *Expo Go* keretalkalmazásban nem érhetők el. A teljes funkcionalitás (beleértve a Google-fiókos belépést is) az önálló natív APK-val vagy natív Development Builddel működik:
 
-A szkript automatikusan elvégzi a szükséges lépéseket:
-1. Ellenőrzi a felhős backend elérhetőségét.
-2. Szükség esetén telepíti a Node.js csomagokat (`npm install`).
-3. Elindítja az **Expo Metro bundlert**, amely közvetlenül a felhős Render + Supabase backendhez csatlakozik.
-4. Android emulátor indításához nyomjon egy `a` betűt a megnyíló konzolban.
+1. **Kész APK letöltése:** Töltse le a kész **`FitBase.apk`** telepítőcsomagot a GitHub repository **Releases** oldaláról (vagy a beadott szakdolgozati mellékletből). *(Megjegyzés: a `builds/` mappa a `.gitignore` szabályai szerint nem része a forráskód-tárolónak.)*
+2. **Vagy helyi APK fordítása egyetlen paranccsal:**
+   - **Windowson:** Futtassa a **`build-apk.bat`** fájlt (vagy `npm run build:apk`).
+   - **macOS / Linuxon:** Futtassa az `npm run build:apk:unix` parancsot.
+3. A `FitBase.apk` fájlt húzza rá egy Android emulátorra, vagy telepítse fel egy Androidos okostelefonra — az alkalmazás azonnal a felhős adatbázishoz és API-hoz kapcsolódik.
 
 ---
-A projekt úgy lett kialakítva,hogy egyböl müködöképes , mivel a backend és az adatbázis élesben, felhőben fut:
+A projekt úgy lett kialakítva, hogy azonnal működőképes, mivel a backend és az adatbázis élesben, felhőben fut:
 - **Felhős Backend:** [Render.com](https://render.com) (`https://fitbase-backend.onrender.com`)
 - **Felhős Adatbázis:** [Supabase](https://supabase.com) (menedzselt felhős PostgreSQL)
 
 A publikus backend API Swagger dokumentációja közvetlenül megtekinthető:  
 👉 **[https://fitbase-backend.onrender.com/docs](https://fitbase-backend.onrender.com/docs)**
 
-### 2. Opció: Mobilalkalmazás azonnali kipróbálása (Kész APK)
+### 2. Opció: Natív fejlesztői build és szerver indítása (Expo Development Client)
 
- Nem szükséges Android fejlesztői környezetet konfigurálniuk a gépen.
+> **Fontos:** Az alkalmazást ne *Expo Go*-ban, hanem mindig **natív Development Buildként (`--dev-client` / `run:android`)** indítsa, hogy a natív Google Sign-In és a biztonságos tároló teljes értékűen működjön!
 
-1. Töltse le a kész **`FitBase.apk`** fájlt a `builds/` mappából (vagy futtassa a **`build-apk.bat`** fájlt új build készítéséhez).
-2. A `builds/FitBase.apk` fájlt közvetlenül húzza rá egy Android emulátorra vagy telepítse fel egy Androidos okostelefonra.
-3. Az alkalmazás azonnal a felhős adatbázishoz és API-hoz kapcsolódik.
+- **Windows alatt:** Kattintson duplán a projekt gyökerében található **`start.bat`** fájlra (és első alkalommal válassza a `[2]`-es *Közvetlen futtatás Android Emulátoron* vagy `[3]`-as *APK készítés* opciót, majd a `[1]`-es Metro Bundlert).
+- **Parancssorból (Windows / macOS / Linux):**
+  ```bash
+  npm install
+  npm run android
+  ```
+  *(Ha a natív fejlesztői app már telepítve van az emulátorra/eszközre, a Metro szerver az `npm run start:clean` paranccsal is indítható.)*
 
 ---
 
@@ -41,31 +45,14 @@ A publikus backend API Swagger dokumentációja közvetlenül megtekinthető:
   - **Dizájn:** Teljesen egyedi sötét/neon atlétikai felület, rendszer-navigációhoz adaptív mérőszámok (`NavigationBarMetrics`)
 - **Szerver (Backend):**
   - **Hosztolás:** [Render.com](https://render.com) felhőszolgáltatás
-  - **Keretrendszer:** Python 3.10+, FastAPI aszinkron RESTful architektúra
+  - **Keretrendszer:** Python 3.10+, FastAPI RESTful architektúra
   - **Adatbázis:** [Supabase](https://supabase.com) menedzselt felhős PostgreSQL (SQLAlchemy 2.0 ORM, Alembic migrációk, pooler-barát kapcsolatkezelés)
-  - **AI Integráció és Edző Rendszer:** Redundáns többmodelles architektúra Google Gemini 2.0 Flash és Groq LPU API motorral, automatikus hibatűréssel (Failover & Exponential Backoff), konzultatív tervezéssel és granuláris adatbázis-módosításokkal.
-  - **Biztonság:** JWT Bearer token autentikáció (Argon2 / BCrypt jelszótitkosítás, szigorú felhasználói adatelkülönítés)
+  - **AI Integráció és Edző Rendszer:** Hibrid többmodelles architektúra **Google Gemini 2.0 Flash** (elsődleges) és **Groq LPU (`qwen/qwen3.8-27b`, `openai/gpt-oss-20b`, `openai/gpt-oss-120b`)** motorral, automatikus hibatűréssel (Failover), konzultatív tervezéssel és `PlanModificationService` alapú granuláris adatbázis-módosításokkal.
+  - **Biztonság:** JWT Bearer token autentikáció (Argon2 / BCrypt jelszótitkosítás, egyszer használatos forgatott refresh tokenek, végponti Rate Limiting, szigorú felhasználói adatelkülönítés)
 
 ---
 
-## Helyi backend fejlesztés (Opcionális)
+## Adatforrások és Licencmegjegyzés
 
-Amennyiben a backend forráskódját helyileg szeretné futtatni vagy továbbfejleszteni:
-
-1. Lépjen be a `backend/` mappába:
-   ```powershell
-   cd backend
-   python -m venv .venv
-   .\.venv\Scripts\pip install -r requirements.txt
-   ```
-2. Másolja le a `.env.example` fájlt `.env` névre, és állítsa be a `DATABASE_URL` (Supabase kapcsolat) és `JWT_SECRET` értékeket.
-3. Indítsa el a FastAPI fejlesztői szervert:
-   ```powershell
-   .\.venv\Scripts\fastapi dev app/main.py --host 0.0.0.0
-   ```
-
----
-
-## Adatforrások
-
-Exercise data by [RepDB](https://repdb.co) – 650 gyakorlat, ingyenes verzió.
+- **Saját forráskód licence:** A FitBase mobilalkalmazás és backend saját fejlesztésű forráskódja az **MIT-licenc** ([LICENSE](file:///c:/Users/Zajko/Desktop/FitBase%20v1.0.0/FitBase/LICENSE)) alatt áll.
+- **Harmadik féltől származó gyakorlatadatok és képek (`backend/images/`):** A gyakorlatkatalógus adatai és illusztrációi a **[RepDB](https://repdb.co)** (650 gyakorlat, ingyenes oktatási/fejlesztői adatkészlet) forrásából származnak. Ezekre a médiafájlokra és gyakorlatleírásokra **nem az MIT-licenc**, hanem a RepDB saját felhasználási és licencfeltételei vonatkoznak. *(Külső tárhely használata esetén a képek a `MEDIA_BASE_URL` környezeti változóval külön szerverről/CDN-ről is kiszolgálhatók.)*

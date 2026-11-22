@@ -4,23 +4,16 @@ import uuid
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import desc, select
+from sqlalchemy import desc, func, select
 
 from sqlalchemy.orm import Session
 
 from app.models import (
-Profile,
-    User,
-    UserSettings,
-    UserStats,
-    WeeklyPlanDay,
-    WorkoutSession,
+    Profile,User, UserSettings,
+    UserStats,WeeklyPlanDay,WorkoutSession,
 )
-from app.schemas import (
-    AIUserContextOut,
-    ActivityWeekOut,
-    ProfileOut,
-    UserSettingsOut,
+from app.schemas import (AIUserContextOut,ActivityWeekOut,
+    ProfileOut,UserSettingsOut,
 )
 from app.services.achievement_service import AchievementDomainService
 
@@ -298,6 +291,67 @@ class AccountStateService:
         stats.last_workout_date = today_iso
         return stats.streak, stats.best_streak
 
+    @staticmethod
+    def compute_hours_from_minutes(total_minutes: int) -> int:
+        # A total_hours minden esetben a total_minutes értékéből számolódik
+        if total_minutes <= 0:
+            return 0
+        return max(1 if total_minutes >= 30 else 0, round(total_minutes / 60))
+
+    @classmethod
+    def recompute_stats_from_sessions(
+        cls,
+        db: Session,
+        user_id: uuid.UUID,
+        stats: UserStats,
+        current_date: date | None = None,
+    ) -> tuple[int, int, int, int, int]:
+        # Az összesített statisztikák (edzésszám, percek, órák, kalóriák) lekérdezése
+        # közvetlenül a workout_sessions táblából, így a két tábla soha nem csúszhat el egymástól.
+        if current_date is None:
+            current_date = datetime.now(UTC).date()
+        today_iso = current_date.isoformat()
+
+        row = db.execute(
+            select(
+                func.count(WorkoutSession.id),
+                func.coalesce(func.sum(WorkoutSession.duration_minutes), 0),
+                func.coalesce(func.sum(WorkoutSession.calories_burned), 0),
+            ).where(WorkoutSession.user_id == user_id)
+        ).one()
+
+        session_count = int(row[0] or 0)
+        sum_minutes = int(row[1] or 0)
+        sum_calories = int(row[2] or 0)
+
+        today_calories = int(
+            db.scalar(
+                select(func.coalesce(func.sum(WorkoutSession.calories_burned), 0)).where(
+                    WorkoutSession.user_id == user_id,
+                    WorkoutSession.session_date == today_iso,
+                )
+            )
+            or 0
+        )
+
+        if session_count > 0:
+            stats.total_workouts = session_count
+            stats.total_minutes = sum_minutes
+            stats.total_hours = cls.compute_hours_from_minutes(sum_minutes)
+            stats.total_calories_burned = sum_calories
+            stats.estimated_calories_today = today_calories
+        else:
+            stats.total_minutes = stats.total_minutes or 0
+            stats.total_hours = cls.compute_hours_from_minutes(stats.total_minutes)
+
+        return (
+            stats.total_workouts or 0,
+            stats.total_minutes or 0,
+            stats.total_hours or 0,
+            stats.total_calories_burned or 0,
+            stats.estimated_calories_today or 0,
+        )
+
     @classmethod
     def to_profile_out(
         cls,
@@ -306,10 +360,11 @@ class AccountStateService:
         stats: UserStats,
         current_date: date | None = None,
     ) -> ProfileOut:
-        # Összefésüli a profil és statisztika adatokat a kimeneti modellbe
+        # Összefésüli a profil és a workout_sessions táblából számolt statisztikai adatokat
         if current_date is None:
             current_date = datetime.now(UTC).date()
         cls.evaluate_active_streak(db, profile.id, stats, current_date=current_date)
+        cls.recompute_stats_from_sessions(db, profile.id, stats, current_date=current_date)
         activity_5_weeks = cls.compute_5_week_activity(
             db, profile.id, stats, current_date=current_date
         )
@@ -320,8 +375,8 @@ class AccountStateService:
         sessions_this_week = stats.sessions_this_week or 0
         total_workouts = max(stats.total_workouts or 0, sessions_this_week)
         weekly_target = stats.weekly_target or 4
-        total_hours = stats.total_hours or 0
-        total_minutes = stats.total_minutes or (total_hours * 45 if total_hours > 0 else 0)
+        total_minutes = stats.total_minutes or 0
+        total_hours = cls.compute_hours_from_minutes(total_minutes)
         estimated_calories_today = stats.estimated_calories_today or 0
         total_calories_burned = max(
             stats.total_calories_burned or 0, estimated_calories_today
@@ -377,10 +432,15 @@ class AccountStateService:
         return {"bmi": bmi, "category": category}
 
     @classmethod
-    def build_ai_user_context(cls, db: Session, user: User) -> AIUserContextOut:
+    def build_ai_user_context(
+        cls,
+        db: Session,
+        user: User,
+        current_date: date | None = None,
+    ) -> AIUserContextOut:
         # Összeállítja a felhasználói kontextust a személyi edző AI számára
         profile, stats, settings = cls.ensure_account_entities(db, user)
-        profile_out = cls.to_profile_out(db, profile, stats)
+        profile_out = cls.to_profile_out(db, profile, stats, current_date=current_date)
         achievements, _, player_rank = AchievementDomainService.sync_user_achievements(
             db, user.id, stats
         )

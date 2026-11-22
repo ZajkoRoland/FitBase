@@ -3,6 +3,10 @@ import { i18n } from '@/services/LocalizationService';
 import type { ChatMessage, CoachChatResponse } from '@/types/coach';
 import { planService } from './PlanService';
 
+// A backend CoachChatRequest sémájának korlátaival összhangban
+const MAX_HISTORY_MESSAGES = 20;
+const MAX_HISTORY_CONTENT_LENGTH = 4000;
+
 export class CoachService {
   private readonly repository: CoachRepository;
 
@@ -100,13 +104,14 @@ export class CoachService {
     language?: 'hu' | 'en' | null
   ): Promise<CoachChatResponse> {
     const activeLang = language ?? (i18n.isHungarian() ? 'hu' : 'en');
-    const apiHistory = history.map((msg) => ({
-      role: (msg.sender === 'coach' ? 'assistant' : 'user') as 'user' | 'assistant',
-      content: msg.text,
-    }));
+      // A szerver legfeljebb 20 előzményüzenetet fogad, üzenetenként max. 4000 karakterrel
+      const apiHistory = history.slice(-MAX_HISTORY_MESSAGES).map((msg) => ({
+        role: (msg.sender === 'coach' ? 'assistant' : 'user') as 'user' | 'assistant',
+        content: (msg.text ?? '').slice(0, MAX_HISTORY_CONTENT_LENGTH),
+      }));
 
-    const response = await this.repository.sendMessage(message, apiHistory, activeLang);
-    if (response.quick_replies) {
+      const response = await this.repository.sendMessage(message, apiHistory, activeLang);
+      if(response.quick_replies) {
       response.quick_replies = this.sanitizeQuickReplies(response.quick_replies);
     }
     return response;

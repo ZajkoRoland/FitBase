@@ -165,10 +165,13 @@ class UserAchievement(Base):
 
 
 class WorkoutSession(Base):
-    # Befejezett edzések naplózási táblája
+    # Befejezett edzések naplózási táblája 
 
     __tablename__ = "workout_sessions"
-    __table_args__ = (Index("ix_workout_sessions_user_date", "user_id", "session_date"),)
+    __table_args__ = (
+        UniqueConstraint("user_id", "session_date", name="uq_workout_sessions_user_date"),
+        Index("ix_workout_sessions_user_date", "user_id", "session_date"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID] = mapped_column(
@@ -178,8 +181,8 @@ class WorkoutSession(Base):
     day_of_week: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     workout_title: Mapped[str | None] = mapped_column(Text, nullable=True)
     exercises_completed: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
-    duration_minutes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
-    calories_burned: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    duration_minutes: Mapped[int | None] = mapped_column(Integer, default=None, nullable=True)
+    calories_burned: Mapped[int | None] = mapped_column(Integer, default=None, nullable=True)
     exercise_details: Mapped[list] = mapped_column(JsonType, default=list, nullable=False)
     completed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
@@ -229,6 +232,7 @@ class PasswordResetCode(Base):
     )
     email: Mapped[str] = mapped_column(Text, nullable=False, index=True)
     code_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    failed_attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(

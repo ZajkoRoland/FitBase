@@ -1,7 +1,7 @@
 from datetime import UTC, date, datetime
 
 from fastapi import APIRouter, Request, status
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 
 from app.deps import CurrentUser, DbSession
 from app.errors import AppError
@@ -28,19 +28,20 @@ _STATS_FIELDS = {
 }
 
 
-def _extract_client_date(request: Request, explicit_date_str: str | None = None) -> date:
+def _extract_client_date(request: Request | None = None, explicit_date_str: str | None = None) -> date:
     if explicit_date_str:
         try:
             return date.fromisoformat(explicit_date_str.strip()[:10])
         except (ValueError, TypeError):
             pass
 
-    header_val = request.headers.get("x-client-date")
-    if header_val:
-        try:
-            return date.fromisoformat(header_val.strip()[:10])
-        except (ValueError, TypeError):
-            pass
+    if request is not None and hasattr(request, "headers"):
+        header_val = request.headers.get("x-client-date")
+        if header_val:
+            try:
+                return date.fromisoformat(header_val.strip()[:10])
+            except (ValueError, TypeError):
+                pass
 
     return datetime.now(UTC).date()
 
@@ -90,12 +91,40 @@ def complete_workout(
     db: DbSession,
     request: Request,
 ) -> WorkoutCompleteResponse:
-    # Befejezett edzés naplózása
+    # Befejezett edzés naplózása (egy napra legfeljebb egy lezárt edzés tartozik)
     profile, stats, _ = AccountStateService.ensure_account_entities(db, user)
 
     session_date = _extract_client_date(request, body.session_date)
     today_iso = session_date.isoformat()
     weekday = session_date.weekday()
+
+    # Ismeretlen vagy 0 értékeknél NULL kerül az adatbázisba kitalált 250 kcal / 45 perc helyett
+    cal_burned = (
+        body.calories_burned
+        if (body.calories_burned is not None and body.calories_burned > 0)
+        else None
+    )
+    dur_mins = (
+        body.duration_minutes
+        if (body.duration_minutes is not None and body.duration_minutes > 0)
+        else None
+    )
+
+    # Ellenőrizzük, hogy erre a napra van-e már rögzített edzés (duplikáció és újraküldés kivédése)
+    existing_session = db.scalar(
+        select(WorkoutSession).where(
+            WorkoutSession.user_id == user.id,
+            WorkoutSession.session_date == today_iso,
+        )
+    )
+    if existing_session is not None:
+        profile_out = AccountStateService.to_profile_out(
+            db, profile, stats, current_date=session_date
+        )
+        return WorkoutCompleteResponse(
+            profile=profile_out,
+            newly_unlocked_achievements=[],
+        )
 
     # Az elvégzett edzésnapló mentése a felhasználóhoz
     session_row = WorkoutSession(
@@ -104,24 +133,18 @@ def complete_workout(
         day_of_week=weekday,
         workout_title=body.workout_title or "Workout Session",
         exercises_completed=body.exercises_completed,
-        duration_minutes=body.duration_minutes,
-        calories_burned=body.calories_burned,
+        duration_minutes=dur_mins,
+        calories_burned=cal_burned,
         exercise_details=body.exercise_details,
     )
     db.add(session_row)
+    db.flush()
 
-    # Edzésszéria és fejlődési statisztikák frissítése
+    # Edzésszéria és a workout_sessions táblából számolt összesítések frissítése
     AccountStateService.record_workout_streak(db, user.id, stats, current_date=session_date)
-    stats.total_workouts = (stats.total_workouts or 0) + 1
-
-    cal_burned = body.calories_burned if body.calories_burned > 0 else 250
-    stats.estimated_calories_today = cal_burned
-    stats.total_calories_burned = (stats.total_calories_burned or 0) + cal_burned
-
-    dur_mins = body.duration_minutes if body.duration_minutes > 0 else 45
-    base_mins = stats.total_minutes or ((stats.total_hours or 0) * 45)
-    stats.total_minutes = base_mins + dur_mins
-    stats.total_hours = max(1 if stats.total_minutes >= 30 else 0, round(stats.total_minutes / 60))
+    AccountStateService.recompute_stats_from_sessions(
+        db, user.id, stats, current_date=session_date
+    )
     stats.last_workout_date = today_iso
 
     # A mai gyakorlatok véglegesített állapotba állítása
@@ -135,7 +158,6 @@ def complete_workout(
     stats.completed_exercises_today = current_daily
 
     # Frissített 5 hetes aktivitási áttekintés mentése
-    db.flush()
     activity_5w = AccountStateService.compute_5_week_activity(
         db, user.id, stats, current_date=session_date
     )
@@ -155,12 +177,15 @@ def complete_workout(
 
 @router.post("/reset-stats", response_model=ProfileOut)
 def reset_profile_stats(user: CurrentUser, db: DbSession, request: Request) -> ProfileOut:
-    #Edzés számlálók és heti statisztikák nullázása
+    # Edzésnaplók, számlálók és heti statisztikák nullázása
     profile, stats, _ = AccountStateService.ensure_account_entities(db, user)
+    db.execute(delete(WorkoutSession).where(WorkoutSession.user_id == user.id))
     stats.streak = 0
     stats.last_workout_date = None
     stats.sessions_this_week = 0
+    stats.total_workouts = 0
     stats.estimated_calories_today = 0
+    stats.total_calories_burned = 0
     stats.total_hours = 0
     stats.total_minutes = 0
     stats.completed_exercises_today = {}

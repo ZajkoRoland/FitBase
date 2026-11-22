@@ -60,8 +60,8 @@ export type ProfileUpdate = Partial<
 >;
 
 export interface WorkoutCompletePayload {
-  calories_burned: number;
-  duration_minutes: number;
+  calories_burned: number | null;
+  duration_minutes: number | null;
   exercises_completed?: number;
   workout_title?: string | null;
   exercise_details?: Array<Record<string, unknown>>;
@@ -74,8 +74,8 @@ export interface WorkoutSessionItem {
   day_of_week: number;
   workout_title?: string | null;
   exercises_completed: number;
-  duration_minutes: number;
-  calories_burned: number;
+  duration_minutes: number | null;
+  calories_burned: number | null;
   exercise_details: Array<{
     id?: string;
     title: string;

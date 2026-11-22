@@ -35,8 +35,10 @@ def upgrade() -> None:
     if not _has_column("profiles", "avatar_url"):
         op.add_column("profiles", sa.Column("avatar_url", sa.Text(), nullable=True))
 
-    # Felhasználói statisztikák bővítése (célok, rekordok, kalóriák, aktivitástörténet)
+    # Felhasználói statisztikák bővítése (nem, életkor, célok, rekordok, kalóriák, aktivitástörténet)
     stats_columns = [
+        ("gender", sa.Column("gender", sa.String(32), nullable=True)),
+        ("age", sa.Column("age", sa.Integer(), nullable=True)),
         ("target_weight", sa.Column("target_weight", sa.Float(), nullable=True)),
         ("best_streak", sa.Column("best_streak", sa.Integer(), nullable=False, server_default="0")),
         ("total_workouts", sa.Column("total_workouts", sa.Integer(), nullable=False, server_default="0")),

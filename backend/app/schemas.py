@@ -134,8 +134,8 @@ class ProfileUpdate(BaseModel):
 
 
 class WorkoutCompleteRequest(BaseModel):
-    calories_burned: int = Field(default=0, ge=0, le=10000)
-    duration_minutes: int = Field(default=45, ge=1, le=600)
+    calories_burned: int | None = Field(default=None, ge=0, le=10000)
+    duration_minutes: int | None = Field(default=None, ge=0, le=600)
     exercises_completed: int = Field(default=1, ge=0, le=100)
     workout_title: str | None = Field(default=None, max_length=120)
     exercise_details: list[dict[str, Any]] = Field(default_factory=list)
@@ -230,8 +230,8 @@ class WorkoutSessionOut(BaseModel):
     day_of_week: int
     workout_title: str | None = None
     exercises_completed: int = 0
-    duration_minutes: int = 0
-    calories_burned: int = 0
+    duration_minutes: int | None = None
+    calories_burned: int | None = None
     exercise_details: list[dict[str, Any]] = Field(default_factory=list)
     completed_at: datetime
 
@@ -259,9 +259,13 @@ class PlanUpdate(BaseModel):
 # ---------- AI Edző és Strukturált Kontextus ---------
 
 
+COACH_HISTORY_MAX_MESSAGES = 20
+COACH_HISTORY_MAX_CONTENT_LENGTH = 4000
+
+
 class CoachChatMessage(BaseModel):
     role: Literal["user", "assistant"]
-    content: str
+    content: str = Field(max_length=COACH_HISTORY_MAX_CONTENT_LENGTH)
 
 
 class CoachChatRequest(BaseModel):
@@ -270,7 +274,10 @@ class CoachChatRequest(BaseModel):
         default=None,
         description="Preferred language ('hu', 'en', or None/auto for language of user message)",
     )
-    history: list[CoachChatMessage] = Field(default_factory=list)
+    # Az előzmény csak a modell kontextusához kell; mérete korlátozott, és a szerver nem alkalmaz belőle tervet
+    history: list[CoachChatMessage] = Field(
+        default_factory=list, max_length=COACH_HISTORY_MAX_MESSAGES
+    )
 
 
 class PlanModification(BaseModel):
@@ -294,6 +301,10 @@ class PlanModification(BaseModel):
     )
     target_exercise_id: str | None = Field(
         default=None, description="ID of the specific exercise item to modify"
+    )
+    apply_to_all: bool = Field(
+        default=False,
+        description="Explicit flag: update_exercise_parameters applies to EVERY exercise of the day",
     )
     new_exercise: dict[str, Any] | None = Field(
         default=None, description="New exercise object for replace_exercise"

@@ -73,7 +73,14 @@ export function WeeklyDayCard({
         {isRest ? (
           <View style={styles.restIndicatorRow}>
             <Ionicons name="moon" size={10} color={Colors.accent.amber} />
-            <Text style={styles.restSubText}>{t('plan.recoveryLabel')}</Text>
+            <Text
+              style={styles.restSubText}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.75}
+            >
+              {t('plan.recoveryLabel')}
+            </Text>
           </View>
         ) : (
           <Text
@@ -184,9 +191,10 @@ const styles = StyleSheet.create({
   restIndicatorRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: 3,
   },
   restSubText: {
+    flexShrink: 1,
     color: '#8A9DBA',
     fontSize: 9.5,
     fontWeight: '600',

@@ -104,39 +104,49 @@ export default function PlanScreen() {
       };
     }
 
+    const noDataText = isHungarian ? 'nincs adat' : 'no data';
+    const durationText =
+      pastSession.duration_minutes != null && pastSession.duration_minutes > 0
+        ? `${pastSession.duration_minutes} ${isHungarian ? 'perc' : 'min'}`
+        : noDataText;
+    const caloriesText =
+      pastSession.calories_burned != null && pastSession.calories_burned > 0
+        ? `${pastSession.calories_burned} kcal`
+        : noDataText;
+
     const sessionExercises: Exercise[] =
       pastSession.exercise_details && pastSession.exercise_details.length > 0
         ? pastSession.exercise_details.map((ex, idx) => ({
-            id: ex.id || `past-${pastSession.id}-${idx}`,
-            number: String(idx + 1).padStart(2, '0'),
-            title: ex.title,
-            details: ex.details || `${ex.sets?.length || 3} ${isHungarian ? 'sorozat' : 'sets'}`,
-            badgeText: isHungarian ? 'ELVÉGEZVE' : 'COMPLETED',
-            color: Colors.accent.green,
-            slug: ex.slug,
-            sets:
-              ex.sets?.map((s) => ({
-                setNumber: s.set_number,
-                reps: s.reps,
-                weightKg: s.weight_kg,
-                completed: true,
-              })) || [],
-          }))
+          id: ex.id || `past-${pastSession.id}-${idx}`,
+          number: String(idx + 1).padStart(2, '0'),
+          title: ex.title,
+          details: ex.details || `${ex.sets?.length || 3} ${isHungarian ? 'sorozat' : 'sets'}`,
+          badgeText: isHungarian ? 'ELVÉGEZVE' : 'COMPLETED',
+          color: Colors.accent.green,
+          slug: ex.slug,
+          sets:
+            ex.sets?.map((s) => ({
+              setNumber: s.set_number,
+              reps: s.reps,
+              weightKg: s.weight_kg,
+              completed: true,
+            })) || [],
+        }))
         : Array.from({ length: pastSession.exercises_completed || 1 }, (_, idx) => ({
-            id: `past-stub-${idx}`,
-            number: String(idx + 1).padStart(2, '0'),
-            title: pastSession.workout_title || (isHungarian ? 'Befejezett gyakorlat' : 'Completed Exercise'),
-            details: `${pastSession.duration_minutes || 0} ${isHungarian ? 'perc' : 'min'}`,
-            badgeText: isHungarian ? 'ELVÉGEZVE' : 'COMPLETED',
-            color: Colors.accent.green,
-          }));
+          id: `past-stub-${idx}`,
+          number: String(idx + 1).padStart(2, '0'),
+          title: pastSession.workout_title || (isHungarian ? 'Befejezett gyakorlat' : 'Completed Exercise'),
+          details: durationText,
+          badgeText: isHungarian ? 'ELVÉGEZVE' : 'COMPLETED',
+          color: Colors.accent.green,
+        }));
 
     return {
       day: PlanService.DAY_NAMES[activeDayIndex] || 'Mon',
       type: 'workout',
       subtitle: isHungarian ? 'Elvégzett edzés' : 'Completed Workout',
       workoutTitle: pastSession.workout_title || (isHungarian ? 'Edzés' : 'Workout'),
-      workoutMeta: `${pastSession.exercises_completed || sessionExercises.length} ${isHungarian ? 'gyakorlat' : 'exercises'} · ${pastSession.duration_minutes || 0} perc · ${pastSession.calories_burned || 0} kcal`,
+      workoutMeta: `${pastSession.exercises_completed || sessionExercises.length} ${isHungarian ? 'gyakorlat' : 'exercises'} · ${durationText} · ${caloriesText}`,
       exercises: sessionExercises,
     };
   }, [pastSession, activeDayIndex, isHungarian]);

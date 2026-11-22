@@ -1,3 +1,4 @@
+import json
 import logging
 from abc import ABC, abstractmethod
 from typing import Any
@@ -16,12 +17,82 @@ from app.services.ai.parser import (
 logger = logging.getLogger(__name__)
 
 
+# Hivatalos strukturált kimeneti JSON-séma (Gemini responseSchema kompatibilis)
+COACH_RESPONSE_JSON_SCHEMA: dict[str, Any] = {
+    "type": "OBJECT",
+    "properties": {
+        "reply_text": {
+            "type": "STRING",
+            "description": "Natural conversational response from the AI coach without raw JSON leaks.",
+        },
+        "quick_replies": {
+            "type": "ARRAY",
+            "items": {"type": "STRING"},
+            "description": "Up to 4 short suggested follow-up replies from the athlete's perspective.",
+        },
+        "plan_modification": {
+            "type": "OBJECT",
+            "nullable": True,
+            "properties": {
+                "action": {
+                    "type": "STRING",
+                    "enum": [
+                        "swap_days",
+                        "update_workout",
+                        "set_rest_day",
+                        "generate_full_plan",
+                        "replace_exercise",
+                        "add_exercise",
+                        "remove_exercise",
+                        "update_exercise_parameters",
+                    ],
+                },
+                "source_day": {"type": "INTEGER", "nullable": True},
+                "target_day": {"type": "INTEGER", "nullable": True},
+                "day_of_week": {"type": "INTEGER", "nullable": True},
+                "workout_title": {"type": "STRING", "nullable": True},
+                "workout_meta": {"type": "STRING", "nullable": True},
+                "target_slug": {"type": "STRING", "nullable": True},
+                "target_exercise_id": {"type": "STRING", "nullable": True},
+                "apply_to_all": {"type": "BOOLEAN", "nullable": True},
+                "sets": {"type": "INTEGER", "nullable": True},
+                "reps": {"type": "STRING", "nullable": True},
+                "rest_seconds": {"type": "INTEGER", "nullable": True},
+            },
+        },
+    },
+    "required": ["reply_text", "quick_replies"],
+}
+
+
+def parse_structured_coach_json(
+    raw_text: str,
+    language: str | None = None,
+    user_message: str | None = None,
+) -> dict[str, Any]:
+    # Elsődlegesen közvetlen, tiszta JSON-ként olvassuk be a modell strukturált kimenetét;
+    # a szövegjavító parser csak végső tartalékként (fallback) fut le.
+    cleaned = (raw_text or "").strip()
+    if cleaned.startswith("{") and cleaned.endswith("}"):
+        try:
+            parsed = json.loads(cleaned)
+            if isinstance(parsed, dict) and isinstance(parsed.get("reply_text"), str) and parsed["reply_text"].strip():
+                if not isinstance(parsed.get("quick_replies"), list):
+                    parsed["quick_replies"] = []
+                return parsed
+        except Exception:
+            pass
+    return extract_coach_json_data(raw_text, language, user_message)
+
+
 __all__ = [
     "BaseAIEngine",
+    "COACH_RESPONSE_JSON_SCHEMA",
     "auto_close_json",
     "extract_coach_json_data",
     "extract_quick_replies_from_text",
     "is_json_leak",
+    "parse_structured_coach_json",
     "resolve_contextual_quick_replies",
     "strip_orphan_bullets",
 ]
@@ -275,10 +346,11 @@ CRITICAL RULES FOR WORKOUT MODIFICATIONS AND RESPONSES:
      Example payload:
      {{"action": "remove_exercise", "day_of_week": 0, "target_slug": "bench-press"}}
    - UPDATE PARAMETERS (SETS, REPS, REST):
-     * To update all exercises on a day (e.g. "Change all exercises to four sets" / "Minden mai gyakorlat legyen 4 sorozat"):
-       {{"action": "update_exercise_parameters", "day_of_week": 0, "sets": 4}}
-     * To update one specific exercise on a day (e.g. "Change bench press to 4 sets of 8"):
+     * To update one specific exercise on a day (e.g. "Change bench press to 4 sets of 8"), ALWAYS provide `target_slug` (or `target_exercise_id`):
        {{"action": "update_exercise_parameters", "day_of_week": 0, "target_slug": "bench-press", "sets": 4, "reps": "8", "rest_seconds": 90}}
+     * ONLY when the athlete explicitly asks to change EVERY exercise on a day (e.g. "Change all exercises to four sets" / "Minden mai gyakorlat legyen 4 sorozat"), set `apply_to_all` to true:
+       {{"action": "update_exercise_parameters", "day_of_week": 0, "apply_to_all": true, "sets": 4}}
+     * NEVER omit both `target_slug` and `target_exercise_id` without `"apply_to_all": true` — such a request is rejected by the server and the plan stays unchanged.
    - SWAP DAYS: Swap two days of the week:
      {{"action": "swap_days", "source_day": 0, "target_day": 1}}
    - SET REST DAY: Convert a day into a rest day:
