@@ -1,0 +1,68 @@
+const fs = require('fs');
+const path = require('path');
+
+const projectRoot = path.resolve(__dirname, '..');
+
+// 1. Zárójelek ellenőrzése az elérési útban (Hermes/cmd.exe összeférhetetlenség)
+if (/[\(\)]/.test(projectRoot)) {
+  console.error('\n======================================================================');
+  console.error('  [HIBA] Az eleresi utvonal zarojelet tartalmaz:');
+  console.error('  ' + projectRoot);
+  console.error('\n  A React Native es a Hermes fordito a Windows parancssor korlatja miatt');
+  console.error('  nem tud lefordulni olyan mappaban, aminek a neveben zarojel van');
+  console.error('  (pl. a bongeszo altal adott "FitBase-main(2)").');
+  console.error('\n  MEGOLDAS:');
+  console.error('  1. Nevezd at a mappat ugy, hogy ne legyen benne zarojel (pl. "FitBase-test").');
+  console.error('  2. Vagy masold at pl. a "C:\\FitBase" helyre.');
+  console.error('  3. Inditsd ujra a build-apk.bat fajlt!');
+  console.error('======================================================================\n');
+  process.exit(1);
+}
+
+// 2. android/app/build.gradle testreszabása Release fordításhoz
+const appBuildGradle = path.join(projectRoot, 'android', 'app', 'build.gradle');
+if (fs.existsSync(appBuildGradle)) {
+  let content = fs.readFileSync(appBuildGradle, 'utf8');
+  let changed = false;
+
+  // Release signing ellenőrzése és beillesztése
+  const hasReleaseSigning = /release\s*\{[^}]*signingConfig/.test(content);
+  if (!hasReleaseSigning) {
+    content = content.replace(
+      /(release\s*\{)/,
+      '$1\n            signingConfig signingConfigs.debug'
+    );
+    changed = true;
+    console.log('  [OK] Release debug signing automatikusan beallitva.');
+  }
+
+  // Google services plugin kikapcsolása, ha nincs google-services.json
+  const googleJson = path.join(projectRoot, 'android', 'app', 'google-services.json');
+  if (!fs.existsSync(googleJson) && content.includes('com.google.gms.google-services')) {
+    content = content.replace(/apply plugin:\s*['"]com\.google\.gms\.google-services['"]/g, '// google-services skipped');
+    changed = true;
+    console.log('  [OK] Hianyzo google-services.json miatt a plugin automatikusan kihagyva.');
+  }
+
+  if (changed) {
+    fs.writeFileSync(appBuildGradle, content, 'utf8');
+  }
+}
+
+// 3. Régi elavult gyorsítótárak törlése mappa-átnevezés után
+const staleDirs = [
+  path.join(projectRoot, 'android', '.gradle'),
+  path.join(projectRoot, 'android', 'app', '.cxx'),
+];
+
+for (const dir of staleDirs) {
+  if (fs.existsSync(dir)) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // Ha foglalt valamelyik fájl, folytatjuk
+    }
+  }
+}
+
+console.log('  [OK] Natív konfiguráció ellenőrizve és előkészítve.');

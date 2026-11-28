@@ -10,7 +10,7 @@ echo.
 
 cd /d "%~dp0"
 
-REM 0. Kornyezeti beallitasok (CI es Telemetry letiltasa az interaktiv elakadasok ellen)
+REM 0. Kornyezeti valtozok (CI es Telemetry letiltasa)
 set "CI=1"
 set "EXPO_NO_TELEMETRY=1"
 
@@ -44,9 +44,11 @@ if not exist "android\gradlew.bat" (
     echo [2/4] Android nativ projekt elerheto.
 )
 
-REM Release signing es Google Services kompatibilitas biztositasa a generalt kodban
-if exist "android\app\build.gradle" (
-    powershell -Command "$f='android\app\build.gradle'; if (Test-Path $f) { $t=Get-Content $f -Raw; if ($t -notmatch '(?s)release\s*\{[^}]*signingConfig') { $t=$t -replace '(?s)(release\s*\{)', "`$1`r`n            signingConfig signingConfigs.debug"; Set-Content $f $t -NoNewline; Write-Host '  [OK] Release debug signing sikeresen beallitva.' }; if (!(Test-Path 'android\app\google-services.json')) { $t=$t -replace 'apply plugin:\s*[\x22\x27]com\.google\.gms\.google-services[\x22\x27]', '// google-services skipped'; Set-Content $f $t -NoNewline } }"
+REM Nativ konfiguracio es eleresi ut elokeszitese (Node script segitsegevel)
+call node scripts\prepare-build.js
+if !ERRORLEVEL! neq 0 (
+    if "%1"=="" pause
+    exit /b 1
 )
 
 REM 3. Android SDK beallitasa
