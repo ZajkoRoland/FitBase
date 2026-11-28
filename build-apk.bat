@@ -10,10 +10,21 @@ echo.
 
 cd /d "%~dp0"
 
-REM 1. Node modulok ellenorzese
+REM 0. Kornyezeti beallitasok (CI es Telemetry letiltasa az interaktiv elakadasok ellen)
+set "CI=1"
+set "EXPO_NO_TELEMETRY=1"
+
+REM 1. Node modulok ellenorzese es telepitese
 if not exist "node_modules" (
-    echo [1/4] Node modulok telepitese...
-    call npm install
+    echo [1/4] Node modulok hianyoznak. Telepites folyamatban...
+    echo       (npm install --legacy-peer-deps)
+    call npm install --legacy-peer-deps
+    if !ERRORLEVEL! neq 0 (
+        echo.
+        echo [HIBA] A fuggosegek telepitese nem sikerult.
+        if "%1"=="" pause
+        exit /b 1
+    )
 ) else (
     echo [1/4] Node modulok ellenorizve.
 )
@@ -23,29 +34,43 @@ if not exist "android\gradlew.bat" (
     echo.
     echo [2/4] Android nativ projekt hianyzik.
     echo       Expo prebuild futtatasa folyamatban...
-    call npx expo prebuild --platform android --clean
+    call npx expo prebuild --platform android --clean --no-install
     if !ERRORLEVEL! neq 0 (
         echo [HIBA] Az Expo prebuild nem tudta legeneralni az android mappat.
-        pause
+        if "%1"=="" pause
         exit /b 1
     )
 ) else (
     echo [2/4] Android nativ projekt elerheto.
 )
 
+REM Release signing es Google Services kompatibilitas biztositasa a generalt kodban
+if exist "android\app\build.gradle" (
+    powershell -Command "$f='android\app\build.gradle'; if (Test-Path $f) { $t=Get-Content $f -Raw; if ($t -notmatch '(?s)release\s*\{[^}]*signingConfig') { $t=$t -replace '(?s)(release\s*\{)', "`$1`r`n            signingConfig signingConfigs.debug"; Set-Content $f $t -NoNewline; Write-Host '  [OK] Release debug signing sikeresen beallitva.' }; if (!(Test-Path 'android\app\google-services.json')) { $t=$t -replace 'apply plugin:\s*[\x22\x27]com\.google\.gms\.google-services[\x22\x27]', '// google-services skipped'; Set-Content $f $t -NoNewline } }"
+)
+
 REM 3. Android SDK beallitasa
 set "SDK_DIR="
 if exist "%LOCALAPPDATA%\Android\Sdk" set "SDK_DIR=%LOCALAPPDATA%\Android\Sdk"
 if not defined SDK_DIR if defined ANDROID_HOME if exist "%ANDROID_HOME%" set "SDK_DIR=%ANDROID_HOME%"
+if not defined SDK_DIR if defined ANDROID_SDK_ROOT if exist "%ANDROID_SDK_ROOT%" set "SDK_DIR=%ANDROID_SDK_ROOT%"
 
 if defined SDK_DIR (
     set "SDK_DIR_PROP=!SDK_DIR:\=/!"
     echo sdk.dir=!SDK_DIR_PROP!> android\local.properties
+    echo [INFO] Android SDK konfiguralva: !SDK_DIR!
+) else (
+    echo.
+    echo [FIGYELEM] Nem talalhato az Android SDK eleresi utja.
+    echo Ha a build elakad, allitsd be az ANDROID_HOME kornyezeti valtozot.
 )
 
 REM Regi build es cache torlese a tiszta forditas erdekeben
 if exist "android\app\build\outputs\apk\release\app-release.apk" (
     del /f /q "android\app\build\outputs\apk\release\app-release.apk" >nul 2>&1
+)
+if exist "android\app\build\outputs\apk\release\app-release-unsigned.apk" (
+    del /f /q "android\app\build\outputs\apk\release\app-release-unsigned.apk" >nul 2>&1
 )
 if exist "android\app\build\generated\assets\createBundleReleaseJsAndAssets" (
     rd /s /q "android\app\build\generated\assets\createBundleReleaseJsAndAssets" >nul 2>&1
@@ -58,8 +83,15 @@ cd android
 call .\gradlew.bat app:assembleRelease --no-daemon
 cd ..
 
-REM A siker legbiztosabb jele, hogy elkeszult-e az app-release.apk
-if not exist "android\app\build\outputs\apk\release\app-release.apk" (
+REM A siker legbiztosabb jele, hogy elkeszult-e az APK
+set "SOURCE_APK="
+if exist "android\app\build\outputs\apk\release\app-release.apk" (
+    set "SOURCE_APK=android\app\build\outputs\apk\release\app-release.apk"
+) else if exist "android\app\build\outputs\apk\release\app-release-unsigned.apk" (
+    set "SOURCE_APK=android\app\build\outputs\apk\release\app-release-unsigned.apk"
+)
+
+if not defined SOURCE_APK (
     echo.
     echo ======================================================================
     echo   [HIBA] Az APK fajl nem jott letre.
@@ -70,7 +102,7 @@ if not exist "android\app\build\outputs\apk\release\app-release.apk" (
 )
 
 if not exist "builds" mkdir builds
-copy /y "android\app\build\outputs\apk\release\app-release.apk" "builds\FitBase.apk" >nul
+copy /y "!SOURCE_APK!" "builds\FitBase.apk" >nul
 
 echo.
 echo ======================================================================
