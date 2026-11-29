@@ -65,4 +65,18 @@ for (const dir of staleDirs) {
   }
 }
 
+// node_modules alatti .cxx mappák takarítása (Ninja dirty loop megelőzése)
+try {
+  const nm = path.join(projectRoot, 'node_modules');
+  if (fs.existsSync(nm)) {
+    const modules = fs.readdirSync(nm);
+    for (const mod of modules) {
+      const cxxPath = path.join(nm, mod, 'android', '.cxx');
+      if (fs.existsSync(cxxPath)) {
+        try { fs.rmSync(cxxPath, { recursive: true, force: true }); } catch {}
+      }
+    }
+  }
+} catch {}
+
 console.log('  [OK] Natív konfiguráció ellenőrizve és előkészítve.');

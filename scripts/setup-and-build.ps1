@@ -88,6 +88,20 @@ Megoldas: Nevezd at a mappat zarojel nelkul (pl. C:\FitBase).
 
 Write-Info "Projekt: $ProjectRoot"
 
+# Windows Long Paths engedélyezése a registry-ben, ha van rá jogosultság
+try {
+    Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name 'LongPathsEnabled' -Value 1 -ErrorAction SilentlyContinue
+} catch {}
+
+# Elérési út hosszának ellenőrzése (Windows 250/260 karakteres CMake/Ninja limit)
+if ($ProjectRoot.Length -gt 45) {
+    Write-Warn "A mappa eleresi utvonala hosszu ($($ProjectRoot.Length) karakter):"
+    Write-Warn "  $ProjectRoot"
+    Write-Warn "A Windows C++ forditoja (CMake/Ninja) tul hosszu eleresi ut eseten hibat dobhat."
+    Write-Warn "A legstabilabb megoldas a mappa athelyezese rovides eleresre (pl. C:\FitBase)."
+    Write-Host ""
+}
+
 $env:CI                = "1"
 $env:EXPO_NO_TELEMETRY = "1"
 
@@ -387,6 +401,9 @@ foreach ($f in $oldApks) {
 }
 $oldCache = "android\app\build\generated\assets\createBundleReleaseJsAndAssets"
 if (Test-Path $oldCache) { Remove-Item $oldCache -Recurse -Force -ErrorAction SilentlyContinue }
+
+# Esetleges korábbi beragadt / sérült CMake és Ninja gyorsítótárak törlése
+Get-ChildItem -Path "$ProjectRoot" -Recurse -Filter ".cxx" -Directory -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 
 # Gradle lock fájlok törlése, ha bezárt process hagyta őket
 $gradleWrapperDists = "$env:USERPROFILE\.gradle\wrapper\dists"
