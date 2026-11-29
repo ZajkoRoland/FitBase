@@ -394,9 +394,11 @@ if (Test-Path $gradleWrapperDists) {
     Get-ChildItem $gradleWrapperDists -Recurse -Filter "*.lck" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
 }
 
-# Gradle futtatása
+# Gradle futtatása (JAVA_HOME környezeti változóval, cmd.exe-n keresztül a tiszta argumentum-átadásért)
 Push-Location android
-& .\gradlew.bat app:assembleRelease --no-daemon -Dorg.gradle.java.home="$javaHome"
+$env:JAVA_HOME = $javaHome
+$env:PATH = "$javaHome\bin;$env:PATH"
+cmd.exe /c "gradlew.bat app:assembleRelease --no-daemon"
 $gradleCode = $LASTEXITCODE
 Pop-Location
 
