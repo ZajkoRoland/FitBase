@@ -115,32 +115,41 @@ try {
 } catch {}
 
 if (-not $nodeOK) {
-    Write-Info "Node.js LTS letoltese es telepitese..."
-    $nodeVersion = "22.12.0"
-    $nodeMsi     = "$ToolsDir\node-v$nodeVersion-x64.msi"
-    $nodeUrl     = "https://nodejs.org/dist/v$nodeVersion/node-v$nodeVersion-x64.msi"
+    Write-Info "Node.js hordozhato (ZIP) valtozatanak letoltese es elokeszitese..."
+    $nodeVersion    = "22.12.0"
+    $nodeZip        = "$ToolsDir\node-v$nodeVersion-win-x64.zip"
+    $nodeUrl        = "https://nodejs.org/dist/v$nodeVersion/node-v$nodeVersion-win-x64.zip"
+    $nodeExtractDir = "$ToolsDir\nodejs"
 
-    if (-not (Test-Path $nodeMsi)) {
-        Download-File $nodeUrl $nodeMsi "Node.js v$nodeVersion LTS"
+    if (-not (Test-Path "$nodeExtractDir\node.exe")) {
+        if (-not (Test-Path $nodeZip)) {
+            Download-File $nodeUrl $nodeZip "Node.js v$nodeVersion LTS (Hordozhato ZIP)"
+        }
+
+        Write-Info "Node.js kicsomagolasa..."
+        $tempExtract = "$ToolsDir\node-temp"
+        if (Test-Path $tempExtract) { Remove-Item $tempExtract -Recurse -Force -ErrorAction SilentlyContinue }
+        Expand-Archive -Path $nodeZip -DestinationPath $tempExtract -Force
+
+        $sub = Get-ChildItem -Path $tempExtract -Directory | Select-Object -First 1
+        if ($sub) {
+            if (Test-Path $nodeExtractDir) { Remove-Item $nodeExtractDir -Recurse -Force -ErrorAction SilentlyContinue }
+            Move-Item $sub.FullName $nodeExtractDir
+        }
+        Remove-Item $tempExtract -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item $nodeZip -Force -ErrorAction SilentlyContinue
     }
 
-    Write-Info "Node.js telepitese (csendes mod)..."
-    $proc = Start-Process msiexec -ArgumentList "/i `"$nodeMsi`" /qn /norestart" -Wait -PassThru
-    if ($proc.ExitCode -ne 0) {
-        Exit-WithError "Node.js telepitese sikertelen (hibakod: $($proc.ExitCode)). Probalj rendszergazdakent futtatni."
-    }
-
-    Refresh-EnvPath
-    # Manuálisan hozzáadjuk a standard helyet is
-    if (Test-Path "C:\Program Files\nodejs") {
-        $env:PATH = "C:\Program Files\nodejs;$env:PATH"
-    }
-
-    try {
-        $nodeVer = (node -v 2>$null).Trim()
-        Write-OK "Node.js sikeresen telepitve: $nodeVer"
-    } catch {
-        Exit-WithError "Node.js telepult, de meg mindig nem talalhato. Inditsd ujra a gepet, es futtasd ujra."
+    if (Test-Path "$nodeExtractDir\node.exe") {
+        $env:PATH = "$nodeExtractDir;$env:PATH"
+        try {
+            $nodeVer = (& "$nodeExtractDir\node.exe" -v 2>$null).Trim()
+            Write-OK "Node.js sikeresen elokeszitve: $nodeVer"
+        } catch {
+            Exit-WithError "A kicsomagolt Node.js nem indithato el."
+        }
+    } else {
+        Exit-WithError "A kicsomagolt Node.js nem talalhato ($nodeExtractDir\node.exe)."
     }
 }
 
@@ -196,46 +205,33 @@ if (-not $javaHome) {
     }
 }
 
-# 4. Letöltés és telepítés
+# 4. Letöltés és kicsomagolás (Hordozható ZIP változat - nincs MSI 1603 telepítői hiba!)
 if (-not $javaHome) {
-    Write-Info "JDK 17 nem talalhato. Letoltes es telepites folyamatban..."
-    $jdkMsi = "$ToolsDir\temurin-jdk17.msi"
-    $jdkUrl = "https://api.adoptium.net/v3/installer/latest/17/ga/windows/x64/jdk/hotspot/normal/eclipse"
+    Write-Info "JDK 17 nem talalhato. Hordozhato JDK 17 letoltese folyamatban..."
+    $jdkZip = "$ToolsDir\openjdk17.zip"
+    $jdkUrl = "https://api.adoptium.net/v3/binary/latest/17/ga/windows/x64/jdk/hotspot/normal/eclipse"
+    $jdkExtractDir = "$ToolsDir\jdk17"
 
-    if (-not (Test-Path $jdkMsi)) {
-        Download-File $jdkUrl $jdkMsi "Eclipse Temurin JDK 17"
-    }
-
-    Write-Info "JDK 17 telepitese (1-2 perc)..."
-    $proc = Start-Process msiexec -ArgumentList "/i `"$jdkMsi`" ADDLOCAL=FeatureMain,FeatureJavaHome,FeaturePath /qn /norestart" -Wait -PassThru
-    if ($proc.ExitCode -ne 0) {
-        Exit-WithError "JDK 17 telepitese sikertelen (hibakod: $($proc.ExitCode)). Probalj rendszergazdakent futtatni."
-    }
-
-    Refresh-EnvPath
-
-    # Keresés a telepített könyvtár után
-    $searchPaths2 = @(
-        "C:\Program Files\Eclipse Adoptium",
-        "$env:LOCALAPPDATA\Programs\Eclipse Adoptium"
-    )
-    foreach ($base in $searchPaths2) {
-        if (Test-Path $base) {
-            $found = Get-ChildItem $base -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "jdk-17*" }
-            foreach ($d in $found) {
-                if (Test-Path "$($d.FullName)\bin\javac.exe") {
-                    $javaHome = $d.FullName
-                    break
-                }
-            }
+    if (-not (Test-Path "$jdkExtractDir\*\bin\javac.exe")) {
+        if (-not (Test-Path $jdkZip)) {
+            Download-File $jdkUrl $jdkZip "Eclipse Temurin JDK 17 (ZIP)"
         }
-        if ($javaHome) { break }
+
+        Write-Info "JDK 17 kicsomagolasa..."
+        if (Test-Path $jdkExtractDir) { Remove-Item $jdkExtractDir -Recurse -Force -ErrorAction SilentlyContinue }
+        Expand-Archive -Path $jdkZip -DestinationPath $jdkExtractDir -Force
+        # Letöltött zip törlése helytakarékosságból
+        Remove-Item $jdkZip -Force -ErrorAction SilentlyContinue
     }
 
-    if (-not $javaHome) {
-        Exit-WithError "JDK 17 telepult, de nem talalhato a konyvtara. Ellenorizd: C:\Program Files\Eclipse Adoptium\"
+    # Keresés a kicsomagolt javac.exe után
+    $foundJavac = Get-ChildItem -Path $jdkExtractDir -Filter "javac.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($foundJavac) {
+        $javaHome = Split-Path -Parent (Split-Path -Parent $foundJavac.FullName)
+        Write-OK "JDK 17 sikeresen elokeszitve: $javaHome"
+    } else {
+        Exit-WithError "A kicsomagolt JDK-ban nem talalhato a javac.exe. Kerd meg a felhasznalot egy JDK 17 telepitesere."
     }
-    Write-OK "JDK 17 sikeresen telepitve: $javaHome"
 }
 
 # JAVA_HOME beállítása a session-re
@@ -292,12 +288,18 @@ if (-not $sdkDir) {
         Write-OK "Command-line tools kicsomagolva."
     }
 
-    if (Test-Path $sdkmanager) {
-        Write-Info "SDK licenszek elfogadasa..."
-        "y`ny`ny`ny`ny`ny`ny`ny" | & $sdkmanager --licenses | Out-Null
+    # Android SDK licencek elore elfogadasa a lemezen (igy sosem akad el kerdesekkel)
+    $licDir = "$sdkDir\licenses"
+    if (-not (Test-Path $licDir)) { New-Item -ItemType Directory -Path $licDir -Force | Out-Null }
+    $licHash = "24333f8a63b6825ea9c5514f83c2829b004d1fee`n8933bad161af4178b1185d1a37fbf41ea5269c55`nd56f5187479451eabf01fb78af6dfcb131a6481e"
+    Set-Content -Path "$licDir\android-sdk-license" -Value $licHash -Force
+    Set-Content -Path "$licDir\android-sdk-preview-license" -Value "84831b9409646a246e9273919b33a476cba932e0" -Force
 
-        Write-Info "SDK komponensek telepitese (platform-tools, build-tools;35.0.0, platforms;android-35)..."
-        & $sdkmanager "platform-tools" "build-tools;35.0.0" "platforms;android-35"
+    if (Test-Path $sdkmanager) {
+        Write-Info "SDK komponensek letoltese es telepitese (platform-tools, build-tools, platforms, cmake)..."
+        # Biztonsági okból lefuttatjuk a licenc-elfogadást is
+        try { "y`ny`ny`ny`ny`ny`ny`ny" | & $sdkmanager --licenses 2>$null | Out-Null } catch {}
+        & $sdkmanager "platform-tools" "build-tools;35.0.0" "platforms;android-35" "cmake;3.22.1"
         Write-OK "Android SDK komponensek telepitve."
     } else {
         Exit-WithError "sdkmanager nem talalhato: $sdkmanager"
