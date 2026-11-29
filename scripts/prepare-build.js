@@ -79,4 +79,18 @@ try {
   }
 } catch {}
 
+// 4. Architectures optimalizálása (felesleges régi 32-bites armeabi-v7a kihagyása a C++ hibák ellen)
+const gradleProps = path.join(projectRoot, 'android', 'gradle.properties');
+if (fs.existsSync(gradleProps)) {
+  let gContent = fs.readFileSync(gradleProps, 'utf8');
+  if (gContent.includes('reactNativeArchitectures=armeabi-v7a,arm64-v8a,x86,x86_64')) {
+    gContent = gContent.replace(
+      'reactNativeArchitectures=armeabi-v7a,arm64-v8a,x86,x86_64',
+      'reactNativeArchitectures=arm64-v8a,x86_64'
+    );
+    fs.writeFileSync(gradleProps, gContent, 'utf8');
+    console.log('  [OK] Cél-architektúrák optimalizálva: arm64-v8a, x86_64');
+  }
+}
+
 console.log('  [OK] Natív konfiguráció ellenőrizve és előkészítve.');
